@@ -1,0 +1,93 @@
+name: AITOS CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches:
+      - "feature/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aitos-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Syntax, imports, unit and trading-safety tests, Docker build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      DATABASE_URL: postgresql://trading_user:trading_password@localhost:5432/trading_db
+      JWT_SECRET_KEY: ci-only-jwt-secret-not-for-production
+      SECRET_KEY: ci-only-app-secret-not-for-production
+      REDIS_ENABLED: "false"
+      ENVIRONMENT: test
+      ENABLE_PAPER_TRADING: "true"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install application and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt
+          pip install pytest pytest-asyncio pytest-cov
+
+      - name: Compile Python source files
+        run: |
+          python - <<'PY'
+          import pathlib
+          import py_compile
+          import sys
+
+          excluded_parts = {".git", ".venv", "venv", "node_modules", "build", "dist", "__pycache__"}
+          python_files = [
+              path for path in pathlib.Path(".").rglob("*.py")
+              if not any(part in excluded_parts for part in path.parts)
+              and not path.parts[0:1] == ("ui",)
+          ]
+          failures = []
+          for source_file in python_files:
+              try:
+                  py_compile.compile(str(source_file), doraise=True)
+              except py_compile.PyCompileError as error:
+                  failures.append(f"{source_file}: {error}")
+          print(f"Compiled {len(python_files)} Python files.")
+          if failures:
+              print("\n".join(failures))
+              sys.exit(1)
+          PY
+
+      - name: Import production application
+        run: python -c "import app; print('FastAPI application import passed')"
+
+      - name: Run deterministic unit and trading-safety tests
+        run: |
+          python -m pytest -o addopts='' -q \
+            tests/unit \
+            tests/trading_safety \
+            tests/test_basic.py
+
+      - name: Build production Docker image
+        run: docker build --pull -t tradingbot-ci:${{ github.sha }} .
+
+      - name: Smoke-test application import inside the image
+        run: |
+          docker run --rm \
+            -e DATABASE_URL="$DATABASE_URL" \
+            -e JWT_SECRET_KEY="$JWT_SECRET_KEY" \
+            -e SECRET_KEY="$SECRET_KEY" \
+            -e REDIS_ENABLED="$REDIS_ENABLED" \
+            -e ENABLE_PAPER_TRADING="$ENABLE_PAPER_TRADING" \
+            tradingbot-ci:${{ github.sha }} \
+            python -c "import app; print('Container application import passed')"
