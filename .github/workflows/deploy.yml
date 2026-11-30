@@ -81,6 +81,6 @@ jobs:
           context: .
           file: ./Dockerfile
           push: true
-          tags: ghcr.io/growthquantix/tradingbot:latest
+          tags: |\n            ghcr.io/growthquantix/tradingbot:latest\n            ghcr.io/growthquantix/tradingbot:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
