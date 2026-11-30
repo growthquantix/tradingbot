@@ -83,7 +83,13 @@ Percentage trailing uses a 5% distance. This should be evaluated against actual 
 
 `min_profit_before_exit_percent` is configured, but `should_allow_exit_signal()` currently returns `True` unconditionally and delegates exit authority to `pnl_tracker.py`. Therefore the configured minimum-profit gate does not protect exits. This is not automatically a bug—hard stop-loss exits must never be blocked—but the setting and comments are misleading unless the intended non-risk exits are explicitly implemented elsewhere.
 
-### D. P&L and charges are calculated in multiple places
+### D. SuperTrend trend-state transition defect found by CI
+
+The first new CI run exposed a failing bullish-reversal test. Static inspection showed that the previous `calculate_supertrend()` implementation selected direction by comparing the close only with the current final upper band. That does not correctly carry forward the previous trend and active lower/upper band, and can prevent a sustained bullish trend from being represented correctly.
+
+The feature branch now calculates final bands from the previous close and transitions according to the previous trend: a downtrend reverses only above its final upper band, and an uptrend reverses only below its final lower band. The bullish and bearish strategy tests exercise both directions. This is a code correction, not a parameter optimization; it still must pass CI and be tied to the deployed runtime before any production rollout.
+
+### E. P&L and charges are calculated in multiple places
 
 Static inspection found different calculation paths:
 - `pnl_tracker.py` estimates charges as a fixed ₹40 plus 0.1% of entry-plus-exit turnover for live position P&L updates.
