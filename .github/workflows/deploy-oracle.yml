@@ -1,0 +1,121 @@
+name: Deploy AITOS to Oracle Cloud
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_production_deploy:
+        description: "Confirm deployment of this exact commit to the Oracle production VM"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: aitos-oracle-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: inputs.confirm_production_deploy == true
+    name: Deploy immutable image and verify health
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    steps:
+      - name: Checkout deployment script
+        uses: actions/checkout@v4
+
+      - name: Validate deployment configuration
+        env:
+          OCI_HOST: ${{ vars.OCI_HOST }}
+          OCI_USER: ${{ vars.OCI_USER }}
+          OCI_DEPLOY_DIR: ${{ vars.OCI_DEPLOY_DIR }}
+          OCI_APP_PORT: ${{ vars.OCI_APP_PORT }}
+          OCI_DB_BACKUP_VERIFIED: ${{ vars.OCI_DB_BACKUP_VERIFIED }}
+          GHCR_USERNAME: ${{ vars.GHCR_USERNAME }}
+          OCI_SSH_PRIVATE_KEY: ${{ secrets.OCI_SSH_PRIVATE_KEY }}
+          OCI_KNOWN_HOSTS: ${{ secrets.OCI_KNOWN_HOSTS }}
+          GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          for name in OCI_HOST OCI_USER OCI_DEPLOY_DIR OCI_APP_PORT GHCR_USERNAME OCI_SSH_PRIVATE_KEY OCI_KNOWN_HOSTS GHCR_READ_TOKEN; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Missing required repository variable or secret: $name"
+              exit 1
+            fi
+          done
+          if [[ "$OCI_DB_BACKUP_VERIFIED" != "true" ]]; then
+            echo "::error::Set OCI_DB_BACKUP_VERIFIED=true only after confirming a restorable production database backup."
+            exit 1
+          fi
+          [[ "$OCI_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "::error::OCI_HOST has an invalid format."; exit 1; }
+          [[ "$OCI_USER" =~ ^[a-z_][a-z0-9_-]*$ ]] || { echo "::error::OCI_USER has an invalid format."; exit 1; }
+          [[ "$OCI_DEPLOY_DIR" =~ ^/[A-Za-z0-9._/-]+$ ]] || { echo "::error::OCI_DEPLOY_DIR must be an absolute path without spaces."; exit 1; }
+          [[ "$OCI_APP_PORT" =~ ^[0-9]{1,5}$ ]] || { echo "::error::OCI_APP_PORT must be a TCP port."; exit 1; }
+          (( OCI_APP_PORT >= 1 && OCI_APP_PORT <= 65535 )) || { echo "::error::OCI_APP_PORT is outside the valid range."; exit 1; }
+          [[ "$GHCR_USERNAME" =~ ^[A-Za-z0-9-]+$ ]] || { echo "::error::GHCR_USERNAME has an invalid format."; exit 1; }
+          echo "Deployment configuration is present and syntactically valid."
+
+      - name: Configure pinned SSH host identity
+        env:
+          OCI_SSH_PRIVATE_KEY: ${{ secrets.OCI_SSH_PRIVATE_KEY }}
+          OCI_KNOWN_HOSTS: ${{ secrets.OCI_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$OCI_SSH_PRIVATE_KEY" > "$HOME/.ssh/oci_deploy_key"
+          chmod 600 "$HOME/.ssh/oci_deploy_key"
+          printf '%s\n' "$OCI_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+          ssh-keygen -y -f "$HOME/.ssh/oci_deploy_key" >/dev/null
+
+      - name: Upload reviewed production Compose manifest
+        env:
+          OCI_HOST: ${{ vars.OCI_HOST }}
+          OCI_USER: ${{ vars.OCI_USER }}
+          OCI_DEPLOY_DIR: ${{ vars.OCI_DEPLOY_DIR }}
+        run: |
+          set -euo pipefail
+          scp \
+            -i "$HOME/.ssh/oci_deploy_key" \
+            -o BatchMode=yes \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            docker-compose.prod.yml \
+            "$OCI_USER@$OCI_HOST:$OCI_DEPLOY_DIR/docker-compose.prod.yml.new"
+
+      - name: Authenticate Oracle VM to GitHub Container Registry
+        env:
+          OCI_HOST: ${{ vars.OCI_HOST }}
+          OCI_USER: ${{ vars.OCI_USER }}
+          GHCR_USERNAME: ${{ vars.GHCR_USERNAME }}
+          GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_READ_TOKEN" | ssh \
+            -i "$HOME/.ssh/oci_deploy_key" \
+            -o BatchMode=yes \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            "$OCI_USER@$OCI_HOST" \
+            "docker login ghcr.io --username '$GHCR_USERNAME' --password-stdin"
+
+      - name: Deploy exact commit to Oracle VM
+        env:
+          OCI_HOST: ${{ vars.OCI_HOST }}
+          OCI_USER: ${{ vars.OCI_USER }}
+          OCI_DEPLOY_DIR: ${{ vars.OCI_DEPLOY_DIR }}
+          OCI_APP_PORT: ${{ vars.OCI_APP_PORT }}
+        run: |
+          set -euo pipefail
+          ssh \
+            -i "$HOME/.ssh/oci_deploy_key" \
+            -o BatchMode=yes \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            "$OCI_USER@$OCI_HOST" \
+            "bash -s -- '$OCI_DEPLOY_DIR' '$GITHUB_SHA' '$OCI_APP_PORT'" \
+            < .github/scripts/deploy-oracle.sh

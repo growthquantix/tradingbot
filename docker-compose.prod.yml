@@ -7,7 +7,7 @@ services:
     env_file:
       - .env.production
     environment:
-      - DATABASE_URL=postgresql://trading_user:trading_password@db:5432/trading_db
+      - DATABASE_URL=${DATABASE_URL:?DATABASE_URL must be set in .env.production}
       - REDIS_HOST=redis
       - OMP_NUM_THREADS=1
       - OPENBLAS_NUM_THREADS=1
@@ -31,9 +31,9 @@ services:
     image: postgres:13-alpine
     restart: always
     environment:
-      - POSTGRES_USER=trading_user
-      - POSTGRES_PASSWORD=trading_password
-      - POSTGRES_DB=trading_db
+      - POSTGRES_USER=${POSTGRES_USER:?POSTGRES_USER must be set in .env.production}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env.production}
+      - POSTGRES_DB=${POSTGRES_DB:?POSTGRES_DB must be set in .env.production}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     networks:
