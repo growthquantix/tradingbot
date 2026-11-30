@@ -5,9 +5,9 @@
 - Repository: `growthquantix/tradingbot`.
 - The production VM is updated only by the manually dispatched **Deploy AITOS to Oracle Cloud** workflow.
 - The workflow requires the explicit `confirm_production_deploy=true` input.
-- It deploys the exact 40-character commit SHA image, updates only the `backend` Compose service, leaves PostgreSQL and Redis untouched, and checks `/health`.
-- A failed health check attempts to restore the previous backend image.
-- The server-side `.env.production` must explicitly contain `ENABLE_PAPER_TRADING=true`. The workflow does not change broker mode or submit orders.
+- It deploys the exact 40-character commit SHA image, uploads the reviewed Compose manifest, backs up the old manifest, updates only the `backend` Compose service, leaves PostgreSQL and Redis untouched, and checks `/health`.
+- A failed health check restores the previous backend image and previous Compose manifest.
+- The server-side `.env.production` must contain `DATABASE_URL`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, and `ENABLE_PAPER_TRADING=true`. The workflow does not change broker mode or submit orders.
 - A restorable database backup must be verified before setting `OCI_DB_BACKUP_VERIFIED=true`.
 
 ## GitHub repository variables
@@ -40,13 +40,14 @@ Do not put SSH keys, registry tokens, broker tokens, or production environment v
 1. Confirm the VM is running and SSH is reachable.
 2. Create a dedicated deployment user with permission to run Docker Compose; avoid using root.
 3. Install Docker Engine and the Docker Compose plugin.
-4. Ensure `OCI_DEPLOY_DIR/docker-compose.prod.yml` exists and is the intended production Compose file.
-5. Keep `.env.production` on the VM only. It must explicitly set `ENABLE_PAPER_TRADING=true`. Do not copy it back into Git.
-6. Authenticate the VM to GHCR using the read-only package token, or let the workflow perform the first login.
-7. Confirm PostgreSQL has a restorable backup and the current backend can be rolled back.
-8. Verify the host key from a trusted connection/OCI console and store the matching known-hosts entry in GitHub.
+4. Ensure `OCI_DEPLOY_DIR` is the intended production directory and that the current `docker-compose.prod.yml` and `.env.production` exist there.
+5. Keep `.env.production` on the VM only. It must explicitly set `ENABLE_PAPER_TRADING=true`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, and `DATABASE_URL`. The database URL host should be `db` for the Compose network, and any special characters in its password must be URL-encoded.
+6. For an existing PostgreSQL volume, rotate the database role password with a reviewed SQL `ALTER ROLE` operation; changing `POSTGRES_PASSWORD` in Compose alone does not alter an existing database user's password. Set `POSTGRES_PASSWORD` and `DATABASE_URL` to the matching new password.
+7. Authenticate the VM to GHCR using the read-only package token, or let the workflow perform the first login.
+8. Confirm PostgreSQL has a restorable backup and the current backend image is cached for rollback.
+9. Verify the SSH host key from a trusted connection/OCI console and store the matching known-hosts entry in GitHub.
 
-The workflow deliberately does not clone or pull the Git repository on the VM. This avoids overwriting server-side environment files. The VM must already have the production Compose file and its local environment file.
+The workflow does not clone or pull the Git repository on the VM and never copies `.env.production`. It uploads only the reviewed Compose manifest to a temporary file, backs up the current manifest, validates the new manifest against the server-side environment file, then updates the backend. PostgreSQL and Redis are not recreated.
 
 ## Running a deployment
 
@@ -56,9 +57,23 @@ The workflow deliberately does not clone or pull the Git repository on the VM. T
 4. Confirm the workflow reports a successful `/health` check.
 5. Verify the dashboard still reports PAPER mode and inspect backend logs and trade execution controls.
 
+## Required server-side environment keys
+
+The server-side `.env.production` must include these keys (values are not stored in Git):
+
+```dotenv
+POSTGRES_USER=trading_user
+POSTGRES_PASSWORD=<long-random-password>
+POSTGRES_DB=trading_db
+DATABASE_URL=postgresql://trading_user:<URL-encoded-password>@db:5432/trading_db
+ENABLE_PAPER_TRADING=true
+```
+
+Use a different long random password in production. The password in `DATABASE_URL` must match `POSTGRES_PASSWORD` after URL decoding. Do not paste these values into chat or commit them.
+
 ## Current limitations to resolve before first production deployment
 
 - The GitHub connector cannot inspect the Oracle VM filesystem, Docker state, network rules, or SSH host key. Those must be verified on the VM.
 - The live server's actual deployment directory, Linux user, port mapping, SSH key, and GHCR package visibility are not yet verified.
-- The current `.env.production` file was tracked in the public repository. It has been removed from the working tree in this branch; its previous Git history remains. Rotate every real credential that was ever stored in that file and remove exposed credentials from Git history through a separately reviewed history rewrite.
+- The current `.env.production` file was tracked in the public repository and is removed from the working tree in this branch; its previous Git history remains. The production Compose file also contained a hardcoded PostgreSQL password; that value is removed from the reviewed manifest. Rotate the actual PostgreSQL role password and every real credential that was ever stored in `.env.production`, then remove exposed credentials from Git history through a separately reviewed history rewrite.
 - Never run the production deployment until the VM-side environment file, database backup, paper-mode flag, and rollback path are confirmed.
