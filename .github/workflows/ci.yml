@@ -75,6 +75,19 @@ jobs:
             tests/trading_safety \
             tests/test_basic.py
 
+      - name: Validate production Compose manifest with dummy CI values
+        run: |
+          set -euo pipefail
+          trap 'rm -f .env.production' EXIT
+          cat > .env.production <<'EOF'
+          DATABASE_URL=postgresql://ci_user:ci_password@db:5432/ci_db
+          POSTGRES_USER=ci_user
+          POSTGRES_PASSWORD=ci_password
+          POSTGRES_DB=ci_db
+          ENABLE_PAPER_TRADING=true
+          EOF
+          docker compose --env-file .env.production -f docker-compose.prod.yml config --quiet
+
       - name: Build production Docker image
         run: docker build --pull -t tradingbot-ci:${{ github.sha }} .
 
