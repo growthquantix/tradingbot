@@ -4,6 +4,27 @@
 **Scope:** Dashboard-reported paper-trading analytics plus static inspection of the current `main` source at `a752f1eb77be9fea0952c402c8a46ceae56b136f`.  
 **Status:** Diagnostic findings and test plan only. No trading strategy or live-execution logic is changed by this document.
 
+## 0. Live dashboard and repository parity — unresolved
+
+A fresh read-only check of the live dashboard on 2026-11-30 at approximately 14:12 IST showed:
+- Health endpoint: `/health` returned `status=healthy`.
+- Dashboard mode: PAPER; 0 open positions, 0 orders, 0 trades today.
+- Market feed: live (dashboard reported approximately 292 ticks/second).
+- New entries were paused because the 11:30 IST entry cutoff had passed.
+- The Strategy Brain explicitly reported shadow mode and “not used for entries”.
+- The live decision cards displayed EMA 9/21, Supertrend, and volume-ratio checks.
+
+The repository contains multiple strategy implementations with different parameters:
+- `services/trading_execution/strategy_engine.py`: EMA 20, Supertrend 10 with 3x/6x multipliers.
+- `services/ema_supertrend_strategy.py`: EMA 20, Supertrend 10 with 2x trend and 1x trailing multipliers.
+- `services/auto_trading_data_service.py`: EMA 9/21/50 calculations as part of a Fibonacci signal pipeline.
+
+The dashboard's EMA 9/21 presentation does not identify which of these code paths is running. The public `/health` response does not expose the deployed Git SHA or strategy build ID. Therefore the static findings below are repository findings, not yet proven to be the exact runtime code responsible for the dashboard's historical trades.
+
+**Required next diagnostic:** add a non-sensitive build SHA and strategy/config version to the health/status response, then inspect the OCI container image digest, container command, mounted configuration, and running process entry point. Match each dashboard decision and historical trade to the exact deployed strategy module before changing any parameters.
+
+Because the AI Brain is currently shadow-only and not used for entries, do not attribute the realized losses to the AI model. First identify the deterministic entry/exit engine that actually generated the paper trades.
+
 ## 1. Observed performance
 
 The dashboard snapshot reported:
@@ -40,7 +61,7 @@ Other dashboard cuts:
 
 These are observational slices, not proof that a time, option type, or premium band causes losses. They must be validated on out-of-sample data and checked for sample size and overlapping cohorts.
 
-## 2. Code-level findings
+## 2. Repository code findings (live path not yet proven)
 
 ### A. Stop-risk configuration has multiple layers
 
