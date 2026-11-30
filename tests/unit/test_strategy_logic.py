@@ -45,15 +45,15 @@ def test_supertrend_bearish_signal():
     assert signal.reason.find("Buy Put") != -1 or signal.reason.find("downtrend") != -1
 
 def test_lock_profit_trailing():
-    """Verify trailing SL moves to breakeven when target is 35% reached"""
+    """Verify breakeven requires both 35% of target and 5% ROI."""
     entry_price = Decimal("100.0")
     target_price = Decimal("110.0") # 10 point profit target
     current_sl = Decimal("95.0")
     
-    # Case 1: Price moved 4 points up (40% of target)
-    # Threshold is 35%, so it should move to breakeven (100.0)
+    # Case 1: Price moved 5 points up (50% of target and 5% ROI).
+    # Both configured breakeven conditions are now satisfied.
     new_sl = strategy_engine.update_trailing_stop(
-        current_price=Decimal("104.0"),
+        current_price=Decimal("105.0"),
         entry_price=entry_price,
         current_stop_loss=current_sl,
         trailing_type=None, # Use lock profit logic
