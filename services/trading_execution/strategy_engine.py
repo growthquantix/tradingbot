@@ -720,9 +720,9 @@ class StrategyEngine:
         Update trailing stop loss with LOCK PROFIT mechanism
 
         ENHANCED LOGIC:
-        1. If profit >= 50% of target: Trail to BREAKEVEN (make position risk-free)
-        2. If profit >= 100% of target: Lock 80% of profit
-        3. Otherwise: Use standard SuperTrend/percentage trailing
+        1. If profit >= 35% of target AND ROI >= 5%: Trail to breakeven.
+        2. If profit >= 100% of target: Lock 80% of profit.
+        3. Otherwise: Use standard SuperTrend/percentage trailing.
 
         This implements the user's requirement to trail stop loss to target,
         making position risk-free and locking in profits.
@@ -773,8 +773,8 @@ class StrategyEngine:
                 roi_percent = (current_profit / entry_price) if entry_price > 0 else Decimal('0')
 
                 # LOCK PROFIT MECHANISM
-                # Level 1: >= 75% of target AND Min 5% ROI -> Trail to BREAKEVEN (risk-free)
-                # Added ROI check to prevent moving to breakeven too early on small targets
+                # Level 1: >= 35% of target AND Min 5% ROI -> Trail to breakeven.
+                # Both guards must pass to avoid premature breakeven moves.
                 if profit_percent_of_target >= self.breakeven_profit_threshold and roi_percent >= self.min_roi_for_breakeven:
                     breakeven_sl = entry_price
                     new_stop_loss = max(current_stop_loss, breakeven_sl)
