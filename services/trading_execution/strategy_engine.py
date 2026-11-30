@@ -190,69 +190,86 @@ class StrategyEngine:
         multiplier: float = 3.0
     ) -> Tuple[np.ndarray, np.ndarray]:
         """
-        Calculate SuperTrend indicator
-
-        Args:
-            high_prices: List of high prices
-            low_prices: List of low prices
-            close_prices: List of close prices
-            period: ATR period
-            multiplier: ATR multiplier
+        Calculate SuperTrend using prior trend state and the active trailing band.
 
         Returns:
-            Tuple of (supertrend_values, trend_direction)
-            trend_direction: 1 = uptrend, -1 = downtrend
-
-        Raises:
-            ValueError: If parameters are invalid
+            Tuple of (supertrend_values, trend_direction), where direction is
+            1 for uptrend and -1 for downtrend. Values before the first valid
+            ATR window are NaN and directions are 0 (uninitialized).
         """
         if period <= 0 or multiplier <= 0:
             raise ValueError("Period and multiplier must be positive")
+        if not (len(high_prices) == len(low_prices) == len(close_prices)):
+            raise ValueError("High, low, and close arrays must have the same length")
 
         try:
             df = pd.DataFrame({
-                'high': high_prices,
-                'low': low_prices,
-                'close': close_prices
+                "high": high_prices,
+                "low": low_prices,
+                "close": close_prices,
             })
+            atr_values = self.calculate_atr(
+                high_prices, low_prices, close_prices, period
+            )
 
-            # Calculate ATR
-            atr = self.calculate_atr(high_prices, low_prices, close_prices, period)
-            df['atr'] = atr
+            high = df["high"].to_numpy(dtype=float)
+            low = df["low"].to_numpy(dtype=float)
+            close = df["close"].to_numpy(dtype=float)
+            atr = np.asarray(atr_values, dtype=float)
+            hl2 = (high + low) / 2.0
+            basic_upper = hl2 + multiplier * atr
+            basic_lower = hl2 - multiplier * atr
 
-            # Basic Bands
-            df['hl_avg'] = (df['high'] + df['low']) / 2
-            df['basic_ub'] = df['hl_avg'] + (multiplier * df['atr'])
-            df['basic_lb'] = df['hl_avg'] - (multiplier * df['atr'])
+            size = len(close)
+            final_upper = np.full(size, np.nan, dtype=float)
+            final_lower = np.full(size, np.nan, dtype=float)
+            supertrend = np.full(size, np.nan, dtype=float)
+            trend = np.zeros(size, dtype=int)
 
-            # Final Bands
-            df['final_ub'] = 0.0
-            df['final_lb'] = 0.0
-            df['supertrend'] = 0.0
-            df['trend'] = 1
+            # The first valid ATR candle starts in a conservative downtrend.
+            # Subsequent candles can reverse only by crossing the active band.
+            for i in range(period, size):
+                if not np.isfinite(atr[i]):
+                    continue
 
-            for i in range(period, len(df)):
-                # Upper Band
-                if df['basic_ub'].iloc[i] < df['final_ub'].iloc[i-1] or df['close'].iloc[i-1] > df['final_ub'].iloc[i-1]:
-                    df.loc[df.index[i], 'final_ub'] = df['basic_ub'].iloc[i]
+                if i == period:
+                    final_upper[i] = basic_upper[i]
+                    final_lower[i] = basic_lower[i]
+                    trend[i] = -1
+                    supertrend[i] = final_upper[i]
+                    continue
+
+                previous_close = close[i - 1]
+                previous_upper = final_upper[i - 1]
+                previous_lower = final_lower[i - 1]
+
+                final_upper[i] = (
+                    basic_upper[i]
+                    if basic_upper[i] < previous_upper or previous_close > previous_upper
+                    else previous_upper
+                )
+                final_lower[i] = (
+                    basic_lower[i]
+                    if basic_lower[i] > previous_lower or previous_close < previous_lower
+                    else previous_lower
+                )
+
+                if trend[i - 1] == -1:
+                    if close[i] > final_upper[i]:
+                        trend[i] = 1
+                        supertrend[i] = final_lower[i]
+                    else:
+                        trend[i] = -1
+                        supertrend[i] = final_upper[i]
                 else:
-                    df.loc[df.index[i], 'final_ub'] = df['final_ub'].iloc[i-1]
+                    if close[i] < final_lower[i]:
+                        trend[i] = -1
+                        supertrend[i] = final_upper[i]
+                    else:
+                        trend[i] = 1
+                        supertrend[i] = final_lower[i]
 
-                # Lower Band
-                if df['basic_lb'].iloc[i] > df['final_lb'].iloc[i-1] or df['close'].iloc[i-1] < df['final_lb'].iloc[i-1]:
-                    df.loc[df.index[i], 'final_lb'] = df['basic_lb'].iloc[i]
-                else:
-                    df.loc[df.index[i], 'final_lb'] = df['final_lb'].iloc[i-1]
-
-                # SuperTrend
-                if df['close'].iloc[i] <= df['final_ub'].iloc[i]:
-                    df.loc[df.index[i], 'supertrend'] = df['final_ub'].iloc[i]
-                    df.loc[df.index[i], 'trend'] = -1
-                else:
-                    df.loc[df.index[i], 'supertrend'] = df['final_lb'].iloc[i]
-                    df.loc[df.index[i], 'trend'] = 1
-
-            return df['supertrend'].values, df['trend'].values
+            return supertrend, trend
 
         except Exception as e:
             logger.error(f"Error calculating SuperTrend: {e}")
