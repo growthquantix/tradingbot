@@ -31,6 +31,7 @@ async def test_pnl_exit_stop_loss():
         quantity=10,
         target_1=110.0,
         total_investment=1000.0,
+        initial_stop_loss=95.0,
         entry_time=datetime(2026, 2, 19, 10, 0, 0),
         strike_price=2500.0
     )
@@ -97,6 +98,7 @@ async def test_pnl_time_exit():
         quantity=10,
         target_1=120.0,
         total_investment=1000.0,
+        initial_stop_loss=90.0,
         entry_time=datetime(2026, 2, 19, 10, 0, 0),
         strike_price=2500.0
     )
