@@ -35,6 +35,10 @@ export PORT="$APP_PORT"
 docker compose -f "$COMPOSE_FILE" config --quiet
 
 PREVIOUS_IMAGE_ID="$(docker image inspect "$IMAGE_REPOSITORY:latest" --format '{{.Id}}' 2>/dev/null || true)"
+if [[ -z "$PREVIOUS_IMAGE_ID" ]]; then
+  echo "Deployment blocked: no known-good backend image is cached for rollback."
+  exit 4
+fi
 
 echo "Pulling immutable image $IMAGE_TAG."
 docker pull "$IMAGE_REPOSITORY:$IMAGE_TAG"
