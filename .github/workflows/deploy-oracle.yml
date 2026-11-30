@@ -72,6 +72,21 @@ jobs:
           chmod 600 "$HOME/.ssh/known_hosts"
           ssh-keygen -y -f "$HOME/.ssh/oci_deploy_key" >/dev/null
 
+      - name: Upload reviewed production Compose manifest
+        env:
+          OCI_HOST: ${{ vars.OCI_HOST }}
+          OCI_USER: ${{ vars.OCI_USER }}
+          OCI_DEPLOY_DIR: ${{ vars.OCI_DEPLOY_DIR }}
+        run: |
+          set -euo pipefail
+          scp \
+            -i "$HOME/.ssh/oci_deploy_key" \
+            -o BatchMode=yes \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            docker-compose.prod.yml \
+            "$OCI_USER@$OCI_HOST:$OCI_DEPLOY_DIR/docker-compose.prod.yml.new"
+
       - name: Authenticate Oracle VM to GitHub Container Registry
         env:
           OCI_HOST: ${{ vars.OCI_HOST }}
